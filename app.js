@@ -5812,35 +5812,20 @@
 			variant
 		}));
 	}
-	async function renderMemberAvatar(config) {
+	async function renderMemberAvatar(config, viewId) {
 		const manifest = await loadAvatarManifest();
 		const normalizedConfig = normalizeMemberAvatarConfig(manifest, config);
-		const sceneBackground = await loadSceneBackground(normalizedConfig.background);
-		const views = manifest.views;
-		const back = createAvatarCanvas(views.back.sheetWidth ?? views.back.width, views.back.sheetHeight ?? views.back.height);
-		const front = createAvatarCanvas(views.front.width, views.front.height);
-		const walk = createAvatarCanvas(views.walk.width, views.walk.height);
-		const run = createAvatarCanvas(views.run.width, views.run.height);
-		const bike = createAvatarCanvas(views.bike.width, views.bike.height);
-		await drawViewToContext(manifest, normalizedConfig, "back", back.getContext("2d"));
-		await drawViewToContext(manifest, normalizedConfig, "front", front.getContext("2d"));
-		await drawViewToContext(manifest, normalizedConfig, "walk", walk.getContext("2d"));
-		await drawViewToContext(manifest, normalizedConfig, "run", run.getContext("2d"));
-		await drawViewToContext(manifest, normalizedConfig, "bike", bike.getContext("2d"));
-		const icon = renderIconCanvas(front, normalizedConfig.gender);
-		return {
-			canvases: {
-				back,
-				bike,
-				front,
-				icon,
-				iconScene: renderIconSceneCanvas(icon, sceneBackground, normalizedConfig.gender),
-				run,
-				walk
-			},
-			config: normalizedConfig,
-			sceneBackground
-		};
+		const sourceId = viewId === "icon" ? "front" : viewId;
+		const view = manifest.views[sourceId];
+		const source = createAvatarCanvas(view.sheetWidth ?? view.width, view.sheetHeight ?? view.height);
+		const [sceneBackground] = await Promise.all([
+			loadSceneBackground(normalizedConfig.background),
+			drawViewToContext(manifest, normalizedConfig, sourceId, source.getContext("2d"))
+		]);
+		const canvases = viewId === "icon"
+			? { iconScene: renderIconSceneCanvas(renderIconCanvas(source, normalizedConfig.gender), sceneBackground, normalizedConfig.gender) }
+			: { [viewId]: source };
+		return { canvases, config: normalizedConfig, sceneBackground, viewId };
 	}
 	function drawAvatarPreview(canvas, rendered, viewId, time = performance.now()) {
 		const context = setCanvasSize(canvas, canvas.width, canvas.height);
@@ -6118,8 +6103,6 @@
 		activeCategoryName: document.querySelector("#active-category-name"),
 		activeItemName: document.querySelector("#active-item-name"),
 		app: document.querySelector("#creator-app"),
-		activeViewIcon: document.querySelector("#active-view-icon"),
-		activeViewLabel: document.querySelector("#active-view-label"),
 		backgroundGrid: document.querySelector("#background-grid"),
 		backgroundPanel: document.querySelector("#background-panel"),
 		backgroundToggle: document.querySelector("#background-toggle"),
@@ -6132,8 +6115,6 @@
 		partsToggle: document.querySelector("#parts-toggle"),
 		previewCanvas: document.querySelector("#preview-canvas"),
 		previewViewName: document.querySelector("#preview-view-name"),
-		previewToggle: document.querySelector("#preview-toggle"),
-		previewTools: document.querySelector("#preview-tools"),
 		randomizeButton: document.querySelector("#randomize-button"),
 		renderingBadge: document.querySelector("#rendering-badge"),
 		resetButton: document.querySelector("#reset-button"),
@@ -6208,8 +6189,6 @@
 	}
 	function updatePreviewToggle() {
 		const option = avatarViewOptions.find((view) => view.value === activeView) ?? avatarViewOptions[0];
-		elements.activeViewIcon.replaceChildren(createIcon(viewIconById[activeView]));
-		elements.activeViewLabel.textContent = `Mostrar ${option.label}`;
 		elements.previewViewName.textContent = option.label;
 	}
 	function renderViewTabs() {
@@ -6220,7 +6199,8 @@
 				activeView = view.value;
 				renderViewTabs();
 				updatePreviewToggle();
-				syncPreviewLoop();
+				void renderAvatar();
+				elements.viewTabs.querySelector('[aria-pressed="true"]')?.focus();
 			});
 			const icon = document.createElement("span");
 			const label = document.createElement("span");
@@ -6401,7 +6381,7 @@
 		setRendering(true);
 		setStatus("Montando avatar...");
 		try {
-			const result = await renderMemberAvatar(draft);
+			const result = await renderMemberAvatar(draft, activeView);
 			if (sequence !== renderSequence) return;
 			renderedAvatar = result;
 			draft = cloneMemberAvatarConfig(result.config);
@@ -6414,7 +6394,7 @@
 		}
 	}
 	function drawPreview(time = performance.now()) {
-		if (renderedAvatar) drawAvatarPreview(elements.previewCanvas, renderedAvatar, activeView, time);
+		if (renderedAvatar?.viewId === activeView) drawAvatarPreview(elements.previewCanvas, renderedAvatar, activeView, time);
 	}
 	function syncPreviewLoop() {
 		if (previewFrameRequest) {
@@ -6422,7 +6402,7 @@
 			previewFrameRequest = 0;
 		}
 		drawPreview(reducedMotion.matches ? 0 : performance.now());
-		if (!renderedAvatar || !isAvatarSheetView(activeView) || reducedMotion.matches) return;
+		if (renderedAvatar?.viewId !== activeView || !isAvatarSheetView(activeView) || reducedMotion.matches) return;
 		const animate = (time) => {
 			drawPreview(time);
 			previewFrameRequest = window.requestAnimationFrame(animate);
@@ -6457,7 +6437,7 @@
 		setStatus("Última versão salva restaurada.");
 	}
 	function downloadCurrentPreview() {
-		if (!renderedAvatar) return;
+		if (renderedAvatar?.viewId !== activeView) return;
 		const gender = sanitizeFilePart(draft.gender, "trainer");
 		if (activeView === "icon") {
 			downloadCanvas(renderedAvatar.canvases.iconScene, `pokemon-avatar-icon-${gender}.png`);
@@ -6469,17 +6449,16 @@
 		drawAvatarPreview(canvas, renderedAvatar, activeView, reducedMotion.matches ? 0 : performance.now());
 		downloadCanvas(canvas, `pokemon-avatar-${activeView}-${gender}.png`);
 	}
-	function exportSprite(exportId) {
-		if (!renderedAvatar) return;
-		const canvas = {
-			front: renderedAvatar.canvases.front,
-			icon: renderedAvatar.canvases.iconScene,
-			back: renderedAvatar.canvases.back,
-			walk: renderedAvatar.canvases.walk,
-			run: renderedAvatar.canvases.run,
-			bike: renderedAvatar.canvases.bike
-		}[exportId];
-		if (canvas) downloadCanvas(canvas, `pokemon-avatar-${exportId}-${draft.gender}.png`);
+	async function exportSprite(exportId) {
+		if (!avatarViewOptions.some((view) => view.value === exportId)) return;
+		try {
+			const config = draft;
+			const { canvases } = await renderMemberAvatar(config, exportId);
+			const canvas = canvases[exportId === "icon" ? "iconScene" : exportId];
+			downloadCanvas(canvas, `pokemon-avatar-${exportId}-${config.gender}.png`);
+		} catch (error) {
+			setStatus(error instanceof Error ? error.message : "Não foi possível exportar o sprite.");
+		}
 	}
 	function togglePanel(button, panel) {
 		const willOpen = button.getAttribute("aria-expanded") !== "true";
@@ -6487,11 +6466,6 @@
 		panel.hidden = !willOpen;
 	}
 	function bindEvents() {
-		elements.previewToggle.addEventListener("click", () => {
-			const willOpen = elements.previewToggle.getAttribute("aria-expanded") !== "true";
-			elements.previewToggle.setAttribute("aria-expanded", String(willOpen));
-			elements.previewTools.classList.toggle("is-open", willOpen);
-		});
 		elements.backgroundToggle.addEventListener("click", () => togglePanel(elements.backgroundToggle, elements.backgroundPanel));
 		elements.partsToggle.addEventListener("click", () => togglePanel(elements.partsToggle, elements.partsPanel));
 		elements.randomizeButton.addEventListener("click", randomizeAvatar);

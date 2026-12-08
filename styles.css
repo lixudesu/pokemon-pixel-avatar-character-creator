@@ -1441,3 +1441,14 @@ button:disabled {
     padding-inline: 7px;
   }
 }
+
+@media (max-width: 860px) {
+  .avatar-creator-preview-panel .avatar-creator-preview-tools { display: block; }
+  .avatar-creator-view-tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .avatar-creator-view-tabs button { width: auto; min-height: 44px; padding: 2px; }
+}
+@media (max-width: 560px) {
+  .avatar-item-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .avatar-item-grid button { min-height: 92px; }
+  .avatar-item-grid img { width: 54px; height: 54px; }
+}
